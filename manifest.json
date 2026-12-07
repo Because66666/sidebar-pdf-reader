@@ -1,9 +1,9 @@
 {
   "id": "sidebar-pdf-reader",
   "name": "Sidebar PDF Reader",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "minAppVersion": "1.11.4",
-  "description": "在右侧边栏阅读 PDF：选择文件、缩放、滚动翻页。",
+  "description": "Read PDF files in the right sidebar with zoom, page navigation, and continuous scrolling.",
   "author": "Because",
   "authorUrl": "https://github.com/Because66666",
   "isDesktopOnly": false
