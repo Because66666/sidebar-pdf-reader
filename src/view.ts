@@ -8,15 +8,32 @@ import {
   WorkspaceLeaf,
 } from "obsidian";
 import { PdfReader, PdfReaderState } from "./reader";
+import {
+  absoluteFromVaultPath,
+  isAbsolutePath,
+  loadPdfByAbsolutePath,
+  normalizeAbsolutePath,
+  sourceForFile,
+  PdfSource,
+} from "./source";
 
 export const VIEW_TYPE_PDF_READER = "sidebar-pdf-reader-view";
 
 const PDF_EXTENSION = "pdf";
 
+interface PdfPersistence {
+  rememberPdf(path: string, page: number, zoom: number): void;
+  forgetPdf(): void;
+}
+
 export class PdfSidebarView extends ItemView {
+  /** onOpen 完成后兑现；启动恢复流程需要等阅读器创建好再打开文件。 */
+  readonly whenReady: Promise<void>;
+
   private reader: PdfReader | null = null;
   private currentPath: string | null = null;
   private lastState: PdfReaderState | null = null;
+  private resolveReady!: () => void;
 
   private toolbarEl!: HTMLElement;
   private fileNameEl!: HTMLElement;
@@ -37,8 +54,14 @@ export class PdfSidebarView extends ItemView {
   private fileInputEl!: HTMLInputElement;
   private dropOverlayEl!: HTMLElement;
 
-  constructor(leaf: WorkspaceLeaf) {
+  constructor(
+    leaf: WorkspaceLeaf,
+    private readonly persistence: PdfPersistence,
+  ) {
     super(leaf);
+    this.whenReady = new Promise<void>((resolve) => {
+      this.resolveReady = resolve;
+    });
   }
 
   getViewType(): string {
@@ -54,12 +77,16 @@ export class PdfSidebarView extends ItemView {
   }
 
   async onOpen(): Promise<void> {
-    this.contentEl.empty();
-    this.contentEl.addClass("pdf-sidebar-view");
-    this.buildLayout();
-    this.reader = new PdfReader(this.scrollEl);
-    this.reader.onStateChange = (state) => this.renderState(state);
-    this.renderState(this.reader.getState());
+    try {
+      this.contentEl.empty();
+      this.contentEl.addClass("pdf-sidebar-view");
+      this.buildLayout();
+      this.reader = new PdfReader(this.scrollEl);
+      this.reader.onStateChange = (state) => this.renderState(state);
+      this.renderState(this.reader.getState());
+    } finally {
+      this.resolveReady();
+    }
   }
 
   async onClose(): Promise<void> {
@@ -69,17 +96,71 @@ export class PdfSidebarView extends ItemView {
     this.contentEl.empty();
   }
 
-  async openVaultFile(file: TFile): Promise<void> {
+  async openVaultFile(file: TFile, pageNumber = 1, zoom = 1): Promise<void> {
     if (file.extension.toLowerCase() !== PDF_EXTENSION) {
       new Notice("请选择 PDF 文件。");
       return;
     }
     try {
       const data = await this.app.vault.readBinary(file);
-      this.currentPath = file.path;
-      await this.reader?.load(data, file.name);
+      await this.openDocument(
+        data,
+        {
+          absolutePath: absoluteFromVaultPath(this.app, file.path),
+          vaultPath: file.path,
+          fileName: file.name,
+        },
+        pageNumber,
+        zoom,
+      );
     } catch (error) {
       new Notice("读取 PDF 失败：" + this.errorMessage(error));
+    }
+  }
+
+  /** 按绝对路径打开库内或库外 PDF（启动恢复与拖拽路径都走这里）。 */
+  async openAbsolutePath(
+    absolutePath: string,
+    pageNumber = 1,
+    zoom = 1,
+    quiet = false,
+  ): Promise<boolean> {
+    const loaded = await loadPdfByAbsolutePath(this.app, absolutePath);
+    if (!loaded) {
+      if (!quiet) {
+        new Notice("找不到这个 PDF 文件，可能已被移动或删除。");
+      }
+      return false;
+    }
+    await this.openDocument(loaded.data, loaded.source, pageNumber, zoom);
+    return true;
+  }
+
+  /** 所有打开方式的统一入口：记录绝对路径、页码与缩放比例。 */
+  async openDocument(
+    data: ArrayBuffer,
+    source: PdfSource,
+    pageNumber = 1,
+    zoom = 1,
+  ): Promise<void> {
+    this.currentPath = source.absolutePath;
+    if (!source.absolutePath) {
+      // 拿不到绝对路径（移动端、浏览器拖拽）时无法恢复，清掉旧记录避免下次打开错误的文件。
+      console.warn(
+        "[sidebar-pdf-reader] 无法获取该 PDF 的绝对路径，下次启动不会自动恢复：" +
+          source.fileName,
+      );
+      this.persistence.forgetPdf();
+    }
+    await this.whenReady;
+    await this.reader?.load(data, source.fileName, pageNumber, zoom);
+    const state = this.reader?.getState();
+    if (state?.status === "ready" && source.absolutePath) {
+      this.persistence.rememberPdf(
+        source.absolutePath,
+        state.page,
+        state.zoom,
+      );
     }
   }
 
@@ -371,6 +452,9 @@ export class PdfSidebarView extends ItemView {
 
     const page = state.page || 1;
     const ready = state.status === "ready";
+    if (ready && this.currentPath && page > 0) {
+      this.persistence.rememberPdf(this.currentPath, page, state.zoom);
+    }
     this.pageTotalEl.setText(ready ? String(state.pageCount) : "–");
     if (this.ownerDocument.activeElement !== this.pageInputEl) {
       this.pageInputEl.value = ready ? String(page) : "–";
@@ -424,10 +508,20 @@ export class PdfSidebarView extends ItemView {
       new Notice("仅支持 PDF 文件。");
       return;
     }
+    const source = sourceForFile(this.app, file);
+    if (source.vaultPath) {
+      const target = this.app.vault.getAbstractFileByPath(source.vaultPath);
+      if (
+        target instanceof TFile &&
+        target.extension.toLowerCase() === PDF_EXTENSION
+      ) {
+        await this.openVaultFile(target);
+        return;
+      }
+    }
     try {
       const data = await file.arrayBuffer();
-      this.currentPath = null;
-      await this.reader?.load(data, file.name);
+      await this.openDocument(data, source);
     } catch (error) {
       new Notice("读取 PDF 失败：" + this.errorMessage(error));
     }
@@ -435,6 +529,7 @@ export class PdfSidebarView extends ItemView {
 
   private async clearDocument(): Promise<void> {
     this.currentPath = null;
+    this.persistence.forgetPdf();
     await this.reader?.clear();
   }
 
@@ -466,21 +561,31 @@ export class PdfSidebarView extends ItemView {
   }
 
   private async handleDrop(data: DataTransfer): Promise<void> {
-    const file = Array.from(data.files).find((candidate) => this.isPdfFile(candidate));
-    if (file) {
-      await this.openLocalFile(file);
-      return;
-    }
-
     let text = "";
     try {
       text = data.getData("text/plain") || data.getData("text/uri-list");
     } catch {
       text = "";
     }
-    const path = this.parseDroppedPath(text);
-    if (path) {
-      const direct = this.app.vault.getAbstractFileByPath(path);
+    const droppedPath = this.parseDroppedPath(text);
+    const looksAbsolute =
+      /^file:\/\//i.test(droppedPath) || isAbsolutePath(droppedPath);
+    if (looksAbsolute) {
+      const absolute = normalizeAbsolutePath(droppedPath);
+      if (absolute && (await this.openAbsolutePath(absolute, 1, 1, true))) {
+        return;
+      }
+    }
+
+    const file = Array.from(data.files).find((candidate) => this.isPdfFile(candidate));
+    if (file) {
+      await this.openLocalFile(file);
+      return;
+    }
+
+    const vaultPath = droppedPath.replace(/^[\\/]+/, "");
+    if (vaultPath) {
+      const direct = this.app.vault.getAbstractFileByPath(vaultPath);
       if (direct instanceof TFile && direct.extension.toLowerCase() === PDF_EXTENSION) {
         await this.openVaultFile(direct);
         return;
@@ -490,7 +595,8 @@ export class PdfSidebarView extends ItemView {
         .filter(
           (candidate) =>
             candidate.extension.toLowerCase() === PDF_EXTENSION &&
-            (candidate.name === path || candidate.path.endsWith("/" + path)),
+            (candidate.name === vaultPath ||
+              candidate.path.endsWith("/" + vaultPath)),
         );
       if (matches.length === 1) {
         await this.openVaultFile(matches[0]);
@@ -505,13 +611,6 @@ export class PdfSidebarView extends ItemView {
     if (!value) {
       return "";
     }
-    if (value.startsWith("file://")) {
-      try {
-        value = decodeURIComponent(value.replace(/^file:\/\/\/?/, ""));
-      } catch {
-        // 保留原始文本。
-      }
-    }
     const wiki = value.match(/^!?\[\[([^\]|#]+)/);
     if (wiki) {
       value = wiki[1];
@@ -524,7 +623,7 @@ export class PdfSidebarView extends ItemView {
         value = "";
       }
     }
-    return value.replace(/^[\\/]+/, "").trim();
+    return value.trim();
   }
 
   private errorMessage(error: unknown): string {

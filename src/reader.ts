@@ -68,6 +68,13 @@ const MAX_ZOOM = 4;
 const BASE_PADDING = 24;
 const PRELOAD_MARGIN = 800;
 
+function clampZoom(value: number): number {
+  if (!Number.isFinite(value)) {
+    return 1;
+  }
+  return Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, Math.round(value * 100) / 100));
+}
+
 const INITIAL_STATE: PdfReaderState = {
   status: "idle",
   fileName: "",
@@ -121,7 +128,12 @@ export class PdfReader {
     return this.state;
   }
 
-  async load(data: ArrayBuffer, fileName: string): Promise<void> {
+  async load(
+    data: ArrayBuffer,
+    fileName: string,
+    initialPage = 1,
+    initialZoom = 1,
+  ): Promise<void> {
     if (this.destroyed) {
       return;
     }
@@ -139,7 +151,7 @@ export class PdfReader {
       return;
     }
     this.resetPages();
-    this.zoom = 1;
+    this.zoom = clampZoom(initialZoom);
 
     try {
       const pdfjs = (await loadPdfJs()) as PdfJsLibrary;
@@ -177,6 +189,13 @@ export class PdfReader {
       }
       const firstViewport = firstPage.getViewport({ scale: 1 });
       this.firstAspect = firstViewport.width > 0 ? firstViewport.height / firstViewport.width : 1.414;
+      const requestedPage = Number.isFinite(initialPage)
+        ? Math.round(initialPage)
+        : 1;
+      const startPage = Math.min(
+        pdf.numPages,
+        Math.max(1, requestedPage),
+      );
       this.updateBaseWidth();
       this.lastWidth = this.host.clientWidth;
       this.buildPages(pdf.numPages);
@@ -184,16 +203,18 @@ export class PdfReader {
       this.measure();
       this.setState({
         status: "ready",
-        page: 1,
+        page: startPage,
         pageCount: pdf.numPages,
-        zoom: 1,
+        zoom: this.zoom,
         progress: null,
         error: null,
       });
+      this.goToPage(startPage);
       this.renderVisibleNow();
       const fit = () => {
-        if (epoch === this.epoch) {
-          this.refitWidth(true);
+        // 侧边栏刚显示时宽度可能还是 0，重排后必须重新定位到恢复的页码。
+        if (epoch === this.epoch && this.refitWidth(true)) {
+          this.goToPage(startPage);
         }
       };
       window.requestAnimationFrame(fit);
@@ -277,7 +298,7 @@ export class PdfReader {
     if (this.state.status !== "ready") {
       return;
     }
-    const zoom = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, Math.round(value * 100) / 100));
+    const zoom = clampZoom(value);
     if (Math.abs(zoom - this.zoom) < 0.005) {
       return;
     }
@@ -317,27 +338,28 @@ export class PdfReader {
     this.baseWidth = Math.max(160, this.host.clientWidth - BASE_PADDING);
   }
 
-  private refitWidth(force = false): void {
+  private refitWidth(force = false): boolean {
     if (this.destroyed || this.state.status !== "ready") {
-      return;
+      return false;
     }
     const width = this.host.clientWidth;
     if (width <= 0) {
-      return;
+      return false;
     }
     const expectedBase = Math.max(160, width - BASE_PADDING);
     if (Math.abs(expectedBase - this.baseWidth) < 2) {
       this.lastWidth = width;
-      return;
+      return false;
     }
     if (!force && Math.abs(width - this.lastWidth) < 2) {
-      return;
+      return false;
     }
     const anchor = this.captureAnchor();
     this.lastWidth = width;
     this.updateBaseWidth();
     this.applySizes(anchor, true);
     this.updateCurrentPage();
+    return true;
   }
 
   private pageWidth(): number {

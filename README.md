@@ -1,6 +1,6 @@
 # Sidebar PDF Reader
 
-> 在 Obsidian 右侧边栏阅读 PDF 的插件。Obsidian 启动后自动在右侧边栏显示居中的「选择 PDF 文件」入口（配一个微笑图标）；打开 PDF 后可以缩放、连续滚动翻页、输入页码跳转。
+> 在 Obsidian 右侧边栏阅读 PDF 的插件。Obsidian 启动后自动在右侧边栏显示居中的「选择 PDF 文件」入口（配一个微笑图标）；打开 PDF 后可以缩放、连续滚动翻页、输入页码跳转，并会在下次启动时按绝对路径恢复上次打开的 PDF、页码和缩放比例。
 
 <p align="center">
   <img src="assets/preview-empty.png" width="320" alt="空状态：微笑图标与选择 PDF 按钮" />
@@ -13,11 +13,14 @@
 
 Sidebar PDF Reader lets you read PDF files in Obsidian's right sidebar. When Obsidian starts, the sidebar shows a centered empty state with a smile icon and a "Select PDF" button. You can open a local PDF, pick one from your vault, or drag a PDF into the sidebar. The reader supports continuous vertical scrolling, previous and next page navigation, page-number jumps, fit-to-width layout, and zoom from 50% to 400% with the toolbar or Ctrl/Cmd + mouse wheel.
 
+On startup, the plugin reopens the last PDF by its absolute path and restores the last page and zoom. This works for both vault files and PDFs outside the vault. If the file is no longer at that path, it falls back to the selection screen.
+
 To install manually, copy <code>manifest.json</code>, <code>main.js</code>, and <code>styles.css</code> into <code>.obsidian/plugins/sidebar-pdf-reader/</code> and enable the plugin in Obsidian's community plugin settings. The plugin requires Obsidian 1.11.4 or later. The Chinese sections below contain detailed usage, development instructions, and known limitations.
 
 ## 功能特性
 
 - **启动即用**：插件加载时在右侧边栏打开阅读器，空状态居中显示 Lucide 微笑图标和主按钮。
+- **恢复上次阅读**：重新启动 Obsidian 时按绝对路径自动打开上次打开的 PDF（库内、库外均可），同时恢复页码和缩放比例；如果文件已经不在原来的路径，则回到选择界面。
 - **多种打开方式**：
   - 「选择 PDF 文件」打开系统文件选择器；
   - 「从库中选择」打开库内 PDF 搜索面板；
@@ -82,7 +85,7 @@ npm run dev
    - 用放大 / 缩小按钮缩放；点击百分比回到适应宽度；
    - 按住 Ctrl 或 Command 滚动鼠标滚轮也可缩放；
    - 点击右上角文件夹按钮可以换一个 PDF；点击叉号清空当前文档并回到选择页。
-4. 关闭侧边栏标签不会卸载插件；下次启动仍会自动打开选择页。
+4. 关闭侧边栏标签不会卸载插件；下次启动会自动恢复上次打开的 PDF、页码和缩放。
 
 ## 快捷键
 
@@ -100,7 +103,9 @@ npm run dev
 
 ## 实现说明
 
-- 使用 Obsidian 公开 API <code>loadPdfJs()</code> 取得主程序内置的 PDF.js，不额外打包 pdf.js 或 worker，插件体积小（构建后约 24 KB）。
+- 使用 Obsidian 公开 API <code>loadPdfJs()</code> 取得主程序内置的 PDF.js，不额外打包 pdf.js 或 worker，插件体积小（构建后约 30 KB）。
+- 打开任何 PDF 时记录其**绝对路径**、页码和缩放比例，保存在插件 <code>data.json</code>；重启后先校验文件是否存在，再读取并恢复。
+- 库内文件通过 <code>vault.readBinary()</code> 读取；库外文件在桌面端通过 Node <code>fs</code> 读取。文件对象取绝对路径时优先用 <code>File.path</code>，新版 Electron 已移除该属性，则退回 <code>electron.webUtils.getPathForFile()</code>。
 - 使用 <code>ItemView</code> + <code>registerView</code> 注册侧边栏视图；<code>ensureSideLeaf(type, "right", ...)</code> 在右侧创建 / 复用视图。
 - 启动自动打开时通过 <code>active: false</code> 避免抢焦点，并在打开后恢复之前的活动叶节点。
 - 文件读取通过 <code>vault.readBinary()</code> 或浏览器 <code>File.arrayBuffer()</code>，只读，不修改 PDF。
@@ -125,9 +130,10 @@ npm run dev
 ├── styles.css                 侧边栏样式
 ├── versions.json              版本与最低 Obsidian 版本
 ├── src/
-│   ├── main.ts                插件入口：注册视图、命令、菜单、启动打开
+│   ├── main.ts                插件入口：注册视图、命令、菜单、启动恢复
 │   ├── view.ts                ItemView：空状态、工具栏、拖拽、文件选择
-│   └── reader.ts              PDF.js 加载、页面虚拟化、缩放、滚动与页码
+│   ├── reader.ts              PDF.js 加载、页面虚拟化、缩放、滚动与页码
+│   └── source.ts              绝对路径解析、库内/库外文件读取
 ├── assets/
 │   ├── preview-empty.png      空状态预览图
 │   └── preview-reading.png    阅读界面预览图
@@ -146,11 +152,20 @@ npm run dev
 - **加密 PDF**：检测到密码保护时会提示，但暂不支持输入密码。
 - **中文字体**：依赖 PDF 内嵌字体或 Obsidian 自带的 PDF.js 字体资源；极少数未嵌入中文字体的 PDF 可能显示异常。
 - **单个阅读视图**：一个侧边栏只维护一个 PDF；重新打开会替换当前文档。
-- **不记忆上次文件**：按需求启动时总是回到「选择 PDF」空状态。
+- **不记录页内滚动位置**：恢复时跳到该页顶部；页码和缩放比例会保存并重放。
+- **移动端不恢复库外 PDF**：移动端拿不到文件绝对路径，只有库内 PDF 能按库内路径恢复；桌面端支持任意绝对路径。
 - **移动端**：清单中 <code>isDesktopOnly</code> 为 <code>false</code>，但当前只在 Windows 桌面端实测，移动端未验证。
 - **PDF.js 版本**：由 Obsidian 主程序提供，版本随 Obsidian 更新，个别新语法页面可能受宿主 PDF.js 能力限制。
 
 ## 验证记录
+
+### 1.0.5
+
+- `npm run build`（TypeScript 严格类型检查 + esbuild 生产构建）通过，构建产物约 30 KB。
+- `source.ts` 的路径归一化、库内相对路径换算、库内 / 库外文件读取、缺失文件返回 null 等断言在 Node 环境下全部通过。
+- 启动恢复涉及 Obsidian 视图生命周期，无法用 Node 完整模拟；安装 1.0.5 后需在实机确认一次「关闭并重开 Obsidian 自动回到上次页与缩放」。
+
+### 1.0.4
 
 在 **Obsidian 1.15.1 / Windows 11 / Electron 43.8.9 / Chrome 150** 的独立测试库中验证：
 
@@ -165,6 +180,22 @@ npm run dev
 - 打开无效 PDF 时显示「文件不是有效的 PDF」错误卡片与重新选择按钮。
 
 ## 更新记录
+
+### 1.0.5
+
+- 无论通过库内选择、文件右键、本地文件选择器还是拖拽打开 PDF，都记录其绝对路径。
+- 重启 Obsidian 时按绝对路径恢复上次打开的库内或库外 PDF，并同时恢复页码与缩放比例。
+- 文件不在原来的路径时静默回到选择界面，不再打开错误的文件；记录会保留，外接盘重新挂载后仍可恢复。
+- 修复启动恢复时侧边栏视图可能尚未完成初始化、导致恢复被跳过的问题。
+- 拖拽 <code>file://</code> 链接或绝对路径时可以直接打开库外 PDF。
+- 兼容 1.0.4 保存的库内相对路径记录。
+
+### 1.0.4
+
+- 记住上次从库中打开的 PDF 路径和页码；Obsidian 重新启动时自动恢复。
+- 如果文件已被移动或删除，自动清除记录并回到选择界面。
+- 本地文件选择器/库外文件不会恢复，因为没有稳定的库内路径。
+- 关闭当前 PDF 时会清除恢复记录。
 
 ### 1.0.3
 
