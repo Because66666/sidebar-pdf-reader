@@ -9,6 +9,12 @@
 
 左：启动后的空状态；右：打开 PDF 后的阅读界面。
 
+## English
+
+Sidebar PDF Reader lets you read PDF files in Obsidian's right sidebar. When Obsidian starts, the sidebar shows a centered empty state with a smile icon and a "Select PDF" button. You can open a local PDF, pick one from your vault, or drag a PDF into the sidebar. The reader supports continuous vertical scrolling, previous and next page navigation, page-number jumps, fit-to-width layout, and zoom from 50% to 400% with the toolbar or Ctrl/Cmd + mouse wheel.
+
+To install manually, copy <code>manifest.json</code>, <code>main.js</code>, and <code>styles.css</code> into <code>.obsidian/plugins/sidebar-pdf-reader/</code> and enable the plugin in Obsidian's community plugin settings. The plugin requires Obsidian 1.11.4 or later. The Chinese sections below contain detailed usage, development instructions, and known limitations.
+
 ## 功能特性
 
 - **启动即用**：插件加载时在右侧边栏打开阅读器，空状态居中显示 Lucide 微笑图标和主按钮。
@@ -159,6 +165,15 @@ npm run dev
 - 打开无效 PDF 时显示「文件不是有效的 PDF」错误卡片与重新选择按钮。
 
 ## 更新记录
+
+### 1.0.3
+
+- 修复社区审查中的 Error：使用 <code>setCssStyles</code> 替代直接写 <code>element.style</code>。
+- 使用 Obsidian 的 <code>createDiv</code> / <code>createEl</code> 替代 <code>document.createElement</code>。
+- 移除 CSS 中的 <code>!important</code>、重复的 <code>align-items</code>。
+- 使用 <code>getMostRecentLeaf()</code> 替代已弃用的 <code>activeLeaf</code>。
+- 补充英文 README 说明，满足社区目录的英文描述要求。
+- 为 <code>loadPdfJs()</code> 补充类型，移除 <code>any</code> 相关 lint 警告。
 
 ### 1.0.2
 

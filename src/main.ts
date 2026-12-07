@@ -44,7 +44,9 @@ export default class PdfSidebarPlugin extends Plugin {
     );
 
     this.app.workspace.onLayoutReady(() => {
-      const previousLeaf = this.app.workspace.activeLeaf;
+      const previousLeaf = this.app.workspace.getMostRecentLeaf(
+        this.app.workspace.rootSplit,
+      );
       void this.activateView(false, previousLeaf);
     });
   }

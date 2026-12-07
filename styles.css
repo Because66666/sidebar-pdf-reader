@@ -30,7 +30,7 @@
 }
 
 .pdf-sidebar-view [hidden] {
-  display: none !important;
+  display: none;
 }
 
 .pdf-sidebar-view button {
@@ -245,7 +245,6 @@
 .pdf-pages {
   display: flex;
   flex-direction: column;
-  align-items: center;
   align-items: safe center;
   gap: 14px;
   width: max-content;
@@ -283,10 +282,6 @@
   to {
     background-position: -120% 0;
   }
-}
-
-.pdf-canvas.is-stale {
-  opacity: 0 !important;
 }
 
 .pdf-empty {
@@ -536,11 +531,14 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .pdf-sidebar-view *,
-  .pdf-sidebar-view *::before,
-  .pdf-sidebar-view *::after {
-    animation-duration: 0.01ms !important;
-    animation-iteration-count: 1 !important;
-    transition-duration: 0.01ms !important;
+  .pdf-sidebar-view .pdf-page.is-rendering,
+  .pdf-sidebar-view .pdf-canvas,
+  .pdf-sidebar-view .pdf-spinner,
+  .pdf-sidebar-view .pdf-icon-button,
+  .pdf-sidebar-view .pdf-zoom-label,
+  .pdf-sidebar-view .pdf-primary-button,
+  .pdf-sidebar-view .pdf-secondary-button {
+    animation: none;
+    transition: none;
   }
 }

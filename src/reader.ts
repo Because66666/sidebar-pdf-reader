@@ -39,6 +39,13 @@ interface PdfLoadingTask {
   destroy(): Promise<void>;
 }
 
+interface PdfJsLibrary {
+  getDocument(options: {
+    data: Uint8Array;
+    isEvalSupported: boolean;
+  }): PdfLoadingTask;
+}
+
 interface PageEntry {
   number: number;
   el: HTMLElement;
@@ -75,7 +82,6 @@ export class PdfReader {
   onStateChange: ((state: PdfReaderState) => void) | null = null;
 
   private readonly host: HTMLElement;
-  private readonly ownerDocument: Document;
   private readonly pagesEl: HTMLDivElement;
   private readonly observer: IntersectionObserver;
   private readonly resizeObserver: ResizeObserver;
@@ -98,10 +104,7 @@ export class PdfReader {
 
   constructor(host: HTMLElement) {
     this.host = host;
-    this.ownerDocument = host.ownerDocument;
-    this.pagesEl = this.ownerDocument.createElement("div");
-    this.pagesEl.className = "pdf-pages";
-    this.host.appendChild(this.pagesEl);
+    this.pagesEl = host.createDiv({ cls: "pdf-pages" });
 
     this.observer = new IntersectionObserver(this.handleIntersect, {
       root: this.host,
@@ -139,14 +142,14 @@ export class PdfReader {
     this.zoom = 1;
 
     try {
-      const pdfjs = await loadPdfJs();
+      const pdfjs = (await loadPdfJs()) as PdfJsLibrary;
       if (epoch !== this.epoch || this.destroyed) {
         return;
       }
       const task = pdfjs.getDocument({
         data: new Uint8Array(data),
         isEvalSupported: false,
-      }) as PdfLoadingTask;
+      });
       this.loadingTask = task;
       task.onProgress = (progress) => {
         if (epoch !== this.epoch) {
@@ -193,7 +196,7 @@ export class PdfReader {
           this.refitWidth(true);
         }
       };
-      requestAnimationFrame(fit);
+      window.requestAnimationFrame(fit);
       window.setTimeout(fit, 250);
       window.setTimeout(fit, 700);
     } catch (error) {
@@ -237,7 +240,7 @@ export class PdfReader {
     this.destroyed = true;
     this.epoch++;
     if (this.scrollRaf) {
-      cancelAnimationFrame(this.scrollRaf);
+      window.cancelAnimationFrame(this.scrollRaf);
       this.scrollRaf = 0;
     }
     window.clearTimeout(this.resizeTimer);
@@ -343,11 +346,11 @@ export class PdfReader {
 
   private buildPages(count: number): void {
     this.observer.disconnect();
-    const fragment = this.ownerDocument.createDocumentFragment();
     for (let index = 1; index <= count; index++) {
-      const el = this.ownerDocument.createElement("div");
-      el.className = "pdf-page";
-      el.dataset.page = String(index);
+      const el = this.pagesEl.createDiv({
+        cls: "pdf-page",
+        attr: { "data-page": String(index) },
+      });
       const entry: PageEntry = {
         number: index,
         el,
@@ -359,10 +362,8 @@ export class PdfReader {
         renderTask: null,
       };
       this.entries.push(entry);
-      fragment.appendChild(el);
       this.observer.observe(el);
     }
-    this.pagesEl.appendChild(fragment);
   }
 
   private resetPages(): void {
@@ -377,8 +378,10 @@ export class PdfReader {
     const width = this.pageWidth();
     for (const entry of this.entries) {
       const aspect = entry.aspect ?? this.firstAspect;
-      entry.el.style.width = width + "px";
-      entry.el.style.height = Math.max(1, Math.round(width * aspect)) + "px";
+      entry.el.setCssStyles({
+        width: width + "px",
+        height: Math.max(1, Math.round(width * aspect)) + "px",
+      });
     }
     if (rerender) {
       this.releaseAll();
@@ -493,7 +496,9 @@ export class PdfReader {
     const renderId = ++entry.renderId;
     entry.rendering = true;
     entry.el.classList.add("is-rendering");
-    entry.el.querySelectorAll("canvas").forEach((canvas) => canvas.classList.add("is-stale"));
+    entry.el.querySelectorAll("canvas").forEach((canvas) => {
+      canvas.setCssStyles({ opacity: "0" });
+    });
 
     try {
       const page = await pdf.getPage(entry.number);
@@ -507,20 +512,20 @@ export class PdfReader {
       entry.aspect = base.height / base.width;
       const width = this.pageWidth();
       const height = Math.max(1, Math.round(width * entry.aspect));
-      entry.el.style.height = height + "px";
+      entry.el.setCssStyles({ height: height + "px" });
       this.measure();
 
       const pixelRatio = Math.min(window.devicePixelRatio || 1, 2);
       const outputWidth = Math.max(1, Math.floor(width * pixelRatio));
       const outputHeight = Math.max(1, Math.floor(height * pixelRatio));
-      const canvas = this.ownerDocument.createElement("canvas");
-      canvas.className = "pdf-canvas";
+      const canvas = entry.el.createEl("canvas", { cls: "pdf-canvas" });
       canvas.width = outputWidth;
       canvas.height = outputHeight;
-      canvas.style.width = width + "px";
-      canvas.style.height = height + "px";
-      canvas.style.opacity = "0";
-      entry.el.appendChild(canvas);
+      canvas.setCssStyles({
+        width: width + "px",
+        height: height + "px",
+        opacity: "0",
+      });
 
       const context = canvas.getContext("2d", { alpha: false });
       if (!context) {
@@ -544,7 +549,7 @@ export class PdfReader {
           existing.remove();
         }
       });
-      canvas.style.opacity = "1";
+      canvas.setCssStyles({ opacity: "1" });
       entry.canvas = canvas;
       entry.rendered = true;
       entry.el.classList.add("is-rendered");
@@ -643,7 +648,7 @@ export class PdfReader {
     if (this.scrollRaf) {
       return;
     }
-    this.scrollRaf = requestAnimationFrame(() => {
+    this.scrollRaf = window.requestAnimationFrame(() => {
       this.scrollRaf = 0;
       if (!this.destroyed) {
         this.updateCurrentPage();

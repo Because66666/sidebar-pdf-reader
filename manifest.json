@@ -1,7 +1,7 @@
 {
   "id": "sidebar-pdf-reader",
   "name": "Sidebar PDF Reader",
-  "version": "1.0.2",
+  "version": "1.0.3",
   "minAppVersion": "1.11.4",
   "description": "Read PDF files in the right sidebar with zoom, page navigation, and continuous scrolling.",
   "author": "Because",
