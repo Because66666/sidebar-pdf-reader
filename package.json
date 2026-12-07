@@ -1,0 +1,25 @@
+{
+  "name": "sidebar-pdf-reader",
+  "version": "1.0.1",
+  "description": "在 Obsidian 右侧边栏阅读 PDF 的插件。",
+  "main": "main.js",
+  "scripts": {
+    "dev": "node esbuild.config.mjs",
+    "build": "tsc --noEmit --skipLibCheck && node esbuild.config.mjs production",
+    "typecheck": "tsc --noEmit --skipLibCheck"
+  },
+  "keywords": [
+    "obsidian",
+    "pdf",
+    "reader",
+    "sidebar"
+  ],
+  "author": "Because",
+  "license": "MIT",
+  "devDependencies": {
+    "@types/node": "^26.6.11",
+    "esbuild": "^0.28.2",
+    "obsidian": "^1.16.0",
+    "typescript": "^7.0.2"
+  }
+}

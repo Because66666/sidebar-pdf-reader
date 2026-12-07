@@ -1,0 +1,10 @@
+{
+  "id": "sidebar-pdf-reader",
+  "name": "Sidebar PDF Reader",
+  "version": "1.0.1",
+  "minAppVersion": "1.11.4",
+  "description": "在右侧边栏阅读 PDF：选择文件、缩放、滚动翻页。",
+  "author": "Because",
+  "authorUrl": "https://github.com/Because66666",
+  "isDesktopOnly": false
+}
